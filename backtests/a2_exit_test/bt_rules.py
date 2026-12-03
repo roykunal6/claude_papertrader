@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import backtest_indices as bi
 from backtest_indices import ist, hm, charges, lots_for, pick_chain, get_candles, candle_map, colours, LOT, STEP, SLIP
 
-BASE = dict(nodir=False, tp=0.0, lastentry=885, colexit=False, trail=0.0, lockafter=0.0, maxloss_tr=0, stoporder=False, target=0, lockrs=0, lockfrac=0.0, remode="", redip=0.0, rebounce=0.0, remax=2, trend=False, chop=0, sl=0.0, cap=0, minhold=0, nofirst=0, maxtr=0)
+BASE = dict(nodir=False, tp=0.0, lastentry=885, colexit=False, trail=0.0, lockafter=0.0, maxloss_tr=0, stoporder=False, target=0, lockrs=0, lockfrac=0.0, remode="", redip=0.0, be=0, rebounce=0.0, remax=2, trend=False, chop=0, sl=0.0, cap=0, minhold=0, nofirst=0, maxtr=0)
 
 
 def run_day(index, data, P):
@@ -139,6 +139,10 @@ def run_day(index, data, P):
                     if P["remode"] and bk.get("nre", 0) < P["remax"]:
                         bk["re"] = {"typ": typ0, "exit": px, "low": px, "ts": ts}
                     continue
+            if bk is A and P["be"]:
+                op2 = pnl(p, px); p["pkb"] = max(p.get("pkb", -1e9), op2)
+                if p["pkb"] >= P["be"] and op2 <= 0:
+                    close(bk, ts, "breakeven"); continue
             if bk is A and P["maxloss_tr"] and pnl(p, px) <= -P["maxloss_tr"]:
                 close(bk, ts, "trade stop"); continue
             if bk is B and p.get("hold") and p["peak"] >= p["buy"] * 1.05 and px <= p["buy"] * 1.01:
