@@ -12,7 +12,7 @@ V = {"new rule": {},
      "skip if >3 signals before entry": dict(chop=3), "skip if >5 signals": dict(chop=5)}
 datas = bf.load("NIFTY"); res = {}
 for name, v in V.items():
-    P = dict(bf.BASE, **BASE, **v); days = []
+    P = dict(bf.BASE, **BASE); P.update(v); days = []
     for d in datas:
         r = bf.run_day("NIFTY", d, P)
         if r: days.append((r[0]["day"], r[0]["A"], r[0]["At"]))
