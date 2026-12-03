@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import backtest_indices as bi
 from backtest_indices import ist, hm, charges, lots_for, pick_chain, get_candles, candle_map, colours, LOT, STEP, SLIP
 
-BASE = dict(nodir=False, tp=0.0, lastentry=885, colexit=False, trail=0.0, lockafter=0.0, maxloss_tr=0, stoporder=False, target=0, trend=False, chop=0, sl=0.0, cap=0, minhold=0, nofirst=0, maxtr=0)
+BASE = dict(nodir=False, tp=0.0, lastentry=885, colexit=False, trail=0.0, lockafter=0.0, maxloss_tr=0, stoporder=False, target=0, lockrs=0, lockfrac=0.0, trend=False, chop=0, sl=0.0, cap=0, minhold=0, nofirst=0, maxtr=0)
 
 
 def run_day(index, data, P):
@@ -132,6 +132,10 @@ def run_day(index, data, P):
                 close(bk, ts, "take profit"); continue
             if bk is A and P["trail"] and p["peak"] >= p["buy"] * (1 + P["lockafter"]) and px <= p["peak"] * (1 - P["trail"]):
                 close(bk, ts, "trail"); continue
+            if bk is A and P["lockrs"]:
+                op = pnl(p, px); p["pkp"] = max(p.get("pkp", -1e9), op)
+                if p["pkp"] >= P["lockrs"] and op <= p["pkp"] * P["lockfrac"]:
+                    close(bk, ts, "profit lock"); continue
             if bk is A and P["maxloss_tr"] and pnl(p, px) <= -P["maxloss_tr"]:
                 close(bk, ts, "trade stop"); continue
             if bk is B and p.get("hold") and p["peak"] >= p["buy"] * 1.05 and px <= p["buy"] * 1.01:
