@@ -133,6 +133,62 @@ python run.py demo                # made-up day, no internet or token needed
 python -m pytest -q               # run the rule tests
 ```
 
+## Alerts and paper trades from the REAL TrendIkaterr on your chart
+
+INDstocks charts have no alerts, and TrendIkaterr isn't a public TradingView script, so a TradingView
+webhook can't see it. Instead, a small Chrome extension reads the indicator's colour straight off your
+open INDstocks chart (blue = bullish, red = bearish, green = recovery) and tells the bot on your Mac.
+Nothing is re-built: whatever TrendIkaterr shows on your screen is what the bot acts on.
+
+**One-time setup (2 minutes)**
+1. In Chrome open `chrome://extensions`, switch on **Developer mode** (top right).
+2. Click **Load unpacked** and pick the `chart_watcher` folder inside this project.
+
+**Every trading day**
+1. In Terminal: `cd ~/Desktop/Github/claude_papertrader && source .venv/bin/activate && python run.py watch`
+2. In Chrome open `indstocks.com/app/flash` with **TRENDIKATERR** on the Nifty 50 chart (1-minute).
+   A green badge appears at the bottom-left: `TrendIkaterr watcher · NIFTY 50: 🔵 BULLISH · Bot connected`.
+3. Keep that Chrome window visible (not minimised, not hidden behind a full-screen app) and the mouse off
+   the chart. Chrome stops updating hidden pages; the bot warns you if it can't see the chart for a minute.
+
+**What it does** (rules under `[chart_watch]` in `config.toml`)
+- `follow = "options"` (default): every Call and Put chart on screen is its own signal. When a 1-minute candle
+  closes **blue** on one, alert (pop-up, voice, Telegram) and a **paper** buy of that option, 1 lot. When it
+  closes **red**, paper sell. Several trades a day; never more than ₹20,000 in open trades at once.
+- `follow = "nifty"`: only the Nifty 50 chart; blue buys an in-the-money call, red sells it.
+- Also sells at a 20% stop, a 20% trailing stop, or 15:15. Stops buying for the day at ₹5,000 profit,
+  ₹3,000 loss or 4 losing trades. Set `auto_buy = false` for alerts only.
+- Paper trades go into `trades.csv` with mode `paper-chart`. **No real orders**: live trading from the chart
+  is not switched on.
+
+## Plan A2 on autopilot (`python run.py a2`)
+
+A2 is decided by the paper sim in your INDstocks Chrome tab, which reads the REAL TrendIkaterr. The bot copies it.
+
+```
+Chrome tab (Nifty + Call + Put charts)          your Mac                          INDstocks
+  sim.js runs A2 on the real indicator  ──►  run.py a2 copies each buy/sell  ──►  real orders (live)
+  (started by the extension, no Claude)      + its own safety checks              + a stop order it holds
+```
+
+**Setup once**
+1. Chrome → `chrome://extensions` → Developer mode → remove the old watcher → **Load unpacked** → pick `chart_watcher/`.
+2. `bash scripts/a2_autostart.sh install` (the bot starts itself 09:00 Mon–Fri and keeps the Mac awake).
+3. `sudo pmset repeat wakeorpoweron MTWRF 08:50:00` (the Mac wakes in time).
+
+**Each morning**: have Chrome open on indstocks.com/app/flash with the NIFTY 50, Call and Put charts (enter the MPIN
+if it asks). Keep the window visible. The page shows "A2 bot PAPER · flat" (or LIVE) at the bottom right.
+On expiry day switch the Call/Put charts to the next expiry before 9:15.
+
+**Rules the bot adds on top of the sim** (`[a2]` in config.toml): `lots` per trade (1), buys only 09:45–13:30,
+at most 3 buys a day, never copies a buy older than 2 minutes, sells at 3:15, sells and stops at a ₹4,000 day loss,
+sells if the chart is quiet for 10 minutes. In live mode it also places a stop order with INDstocks after each buy,
+at the price where A2's ₹8k cap would hit (2% further), and cancels it before selling. **Kill switch:** create a file
+named `STOP` in this folder.
+
+**Paper → live**: set `[a2] mode = "live"` AND `[live] enabled = true`. Before the first live day, run
+`python run.py a2-ordertest` once in market hours: it sends 2 orders that can't fill and cancels them.
+
 ## Going live (real money)
 
 Do this only after paper trading has looked right for a while. You can go back to paper at any time.

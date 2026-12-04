@@ -47,6 +47,8 @@ class LiveBroker:
         lv = cfg.get("live", {})
         self.buffer = lv.get("limit_buffer_pct", 1.0) / 100
         self.wait_s = lv.get("fill_wait_seconds", 10)
+        self.stop_limit_gap = lv.get("stop_limit_gap_pct", 5.0) / 100
+        self.algo_id = str(lv.get("algo_id", "") or "")
         self.log = log
         self.sleep = sleep
 
@@ -147,3 +149,47 @@ class LiveBroker:
                 note = f"Sell {status.lower() or 'not filled'}: {got} of {left} filled. {info}".strip()
         avg = round(value / sold, 2) if sold else 0.0
         return Fill(sold, avg, last_oid, "" if sold == qty else note)
+
+    # ---------- the stop order INDstocks holds for us (GTT trigger sell) ----------
+    def place_stop(self, contract, qty: int, trigger: float) -> tuple[str, str]:
+        """Sell qty if the price falls to trigger. Returns (order id, '') or ('', error)."""
+        limit = tick(trigger * (1 - self.stop_limit_gap))
+        try:
+            d = self.c.place_trigger_order("SELL", security_id(contract.scrip), qty, tick(trigger), limit,
+                                           f"{TAG} stop", self.algo_id)
+        except ApiError as e:
+            return "", str(e)
+        od = d.get("order_data") if isinstance(d, dict) else None
+        first = (od[0] if isinstance(od, list) and od else d) or {}
+        oid = str(first.get("order_id") or "")
+        if oid:
+            self.log(f"LIVE stop order with INDstocks: sell {qty} x {contract.symbol} if price falls to ₹{tick(trigger)} "
+                     f"(limit ₹{limit}). Order id {oid}.")
+            return oid, ""
+        return "", f"no order id in reply: {str(d)[:200]}"
+
+    def cancel_stop(self, order_id: str) -> bool:
+        try:
+            self.c.cancel_smart_order(order_id)
+            self.log(f"Cancelled stop order {order_id}.")
+            return True
+        except ApiError as e:
+            self.log(f"Couldn't cancel stop order {order_id} (it may have filled already): {e}")
+            return False
+
+    def held_qty(self, contract) -> int | None:
+        """How many of this option the account holds now (None if INDstocks didn't answer)."""
+        try:
+            rows = self.c.positions()
+        except ApiError as e:
+            self.log(f"Couldn't read positions: {e}")
+            return None
+        sid = security_id(contract.scrip)
+        for p in rows:
+            ids = {str(p.get(k) or "") for k in ("security_id", "securityId", "scrip_code", "token")}
+            if sid in ids or str(p.get("symbol") or p.get("trading_symbol") or "") == contract.symbol:
+                try:
+                    return int(float(p.get("net_qty") or 0))
+                except (TypeError, ValueError):
+                    return None
+        return None   # no row for it: unknown, so callers never treat it as sold
