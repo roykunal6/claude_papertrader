@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import backtest_indices as bi
 from backtest_indices import ist, hm, charges, lots_for, pick_chain, get_candles, candle_map, colours, LOT, STEP, SLIP
 
-BASE = dict(nodir=False, tp=0.0, lastentry=885, colexit=False, trail=0.0, lockafter=0.0, maxloss_tr=0, stoporder=False, target=0, lockrs=0, lockfrac=0.0, remode="", redip=0.0, be=0, rebounce=0.0, remax=2, trend=False, chop=0, sl=0.0, cap=0, minhold=0, nofirst=0, maxtr=0)
+BASE = dict(nodir=False, tp=0.0, lastentry=885, colexit=False, trail=0.0, lockafter=0.0, maxloss_tr=0, stoporder=False, target=0, lockrs=0, lockfrac=0.0, remode="", redip=0.0, be=0, rebounce=0.0, remax=2, maxmove=0, maxswing=0, oppexit=False, trend=False, chop=0, sl=0.0, cap=0, minhold=0, nofirst=0, maxtr=0)
 
 
 def run_day(index, data, P):
@@ -56,7 +56,7 @@ def run_day(index, data, P):
         net = pnl(p, px)
         trades.append({"day": day, "plan": book["name"], "opt": p["typ"], "in": ist(p["t"]).strftime("%H:%M"),
                        "out": ist(ts).strftime("%H:%M"), "buy": round(p["buy"], 2), "sell": round(px * (1 - SLIP), 2),
-                       "qty": p["qty"], "why": why, "net": round(net)})
+                       "qty": p["qty"], "why": why, "net": round(net), "mv": p.get("mv"), "sw": p.get("sw")})
         book["pos"] = None; book["pnl"] += net; book["n"] += 1
         if net < 0:
             book["losses"] += 1
@@ -70,6 +70,13 @@ def run_day(index, data, P):
             return False
         if P["chop"] and nsig[0] > P["chop"]:
             return False
+        if P["maxmove"] and abs(c["c"] - open915) > P["maxmove"]:
+            return False
+        if P["maxswing"]:
+            win = [x for x in today if ts - 1800 <= x["ts"] <= ts]
+            ref = max(x["h"] for x in win) if typ == "PE" else min(x["l"] for x in win)
+            if abs(c["c"] - ref) > P["maxswing"]:
+                return False
         above, below = c["c"] > open915, c["c"] < open915
         if P["trend"] and prev_close:
             above = above and c["c"] > prev_close
@@ -86,6 +93,10 @@ def run_day(index, data, P):
         if n <= 0:
             return False
         book["pos"] = {"typ": typ, "buy": buy, "qty": n * lot, "t": ts, "peak": buy}
+        cc = [x for x in today if x["ts"] <= ts]
+        win = [x for x in cc if ts - 1800 <= x["ts"]]
+        book["pos"]["mv"] = round(cc[-1]["c"] - open915) if cc else 0
+        book["pos"]["sw"] = round(cc[-1]["c"] - (max(x["h"] for x in win) if typ == "PE" else min(x["l"] for x in win))) if win else 0
         return True
 
     def can_exit_on_signal(book, ts):
@@ -183,6 +194,10 @@ def run_day(index, data, P):
                 close(A, ts, "SELL signal")
             if not A["pos"] and allowed(A, "PE", c, col, ts):
                 open_(A, "PE", ts)
+        if P["oppexit"] and A["pos"]:
+            p = A["pos"]
+            if (p["typ"] == "CE" and col == "R") or (p["typ"] == "PE" and col == "B"):
+                close(A, ts, "line against")
         if P["colexit"] and A["pos"] and can_exit_on_signal(A, ts):
             p = A["pos"]
             if (p["typ"] == "CE" and col != "B") or (p["typ"] == "PE" and col != "R"):
