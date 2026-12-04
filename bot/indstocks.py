@@ -99,6 +99,21 @@ class IndstocksClient:
         return self._request("POST", "/order/cancel", retries=1,
                              body={"order_id": order_id, "segment": "DERIVATIVE"}).get("data") or {}
 
+    # Smart (GTT) orders: used for the stop order INDstocks holds for us after a buy.
+    def place_trigger_order(self, txn_type: str, security_id: str, qty: int, trigger_price: float,
+                            trigger_limit_price: float, remarks: str, algo_id: str = "") -> dict:
+        body = {"txn_type": txn_type, "exchange": "NSE", "segment": "DERIVATIVE", "product": "INTRADAY",
+                "order_type": "TRIGGER", "validity": "DAY", "security_id": str(security_id), "qty": int(qty),
+                "trigger_price": float(trigger_price), "trigger_limit_price": float(trigger_limit_price),
+                "remarks": remarks[:100]}
+        if algo_id:
+            body["algo_id"] = algo_id
+        return self._request("POST", "/smart/order", retries=1, body=body).get("data") or {}
+
+    def cancel_smart_order(self, order_id: str) -> dict:
+        return self._request("POST", "/smart/order/cancel", retries=1,
+                             body={"order_id": order_id, "segment": "DERIVATIVE"}).get("data") or {}
+
     # ---------- endpoints ----------
     def profile(self) -> dict:
         return self._get("/user/profile")

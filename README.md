@@ -161,6 +161,34 @@ Nothing is re-built: whatever TrendIkaterr shows on your screen is what the bot 
 - Paper trades go into `trades.csv` with mode `paper-chart`. **No real orders**: live trading from the chart
   is not switched on.
 
+## Plan A2 on autopilot (`python run.py a2`)
+
+A2 is decided by the paper sim in your INDstocks Chrome tab, which reads the REAL TrendIkaterr. The bot copies it.
+
+```
+Chrome tab (Nifty + Call + Put charts)          your Mac                          INDstocks
+  sim.js runs A2 on the real indicator  ──►  run.py a2 copies each buy/sell  ──►  real orders (live)
+  (started by the extension, no Claude)      + its own safety checks              + a stop order it holds
+```
+
+**Setup once**
+1. Chrome → `chrome://extensions` → Developer mode → remove the old watcher → **Load unpacked** → pick `chart_watcher/`.
+2. `bash scripts/a2_autostart.sh install` (the bot starts itself 09:00 Mon–Fri and keeps the Mac awake).
+3. `sudo pmset repeat wakeorpoweron MTWRF 08:50:00` (the Mac wakes in time).
+
+**Each morning**: have Chrome open on indstocks.com/app/flash with the NIFTY 50, Call and Put charts (enter the MPIN
+if it asks). Keep the window visible. The page shows "A2 bot PAPER · flat" (or LIVE) at the bottom right.
+On expiry day switch the Call/Put charts to the next expiry before 9:15.
+
+**Rules the bot adds on top of the sim** (`[a2]` in config.toml): `lots` per trade (1), buys only 09:45–13:30,
+at most 3 buys a day, never copies a buy older than 2 minutes, sells at 3:15, sells and stops at a ₹4,000 day loss,
+sells if the chart is quiet for 10 minutes. In live mode it also places a stop order with INDstocks after each buy,
+at the price where A2's ₹8k cap would hit (2% further), and cancels it before selling. **Kill switch:** create a file
+named `STOP` in this folder.
+
+**Paper → live**: set `[a2] mode = "live"` AND `[live] enabled = true`. Before the first live day, run
+`python run.py a2-ordertest` once in market hours: it sends 2 orders that can't fill and cancels them.
+
 ## Going live (real money)
 
 Do this only after paper trading has looked right for a while. You can go back to paper at any time.
