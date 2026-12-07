@@ -2,6 +2,10 @@
 
   python run.py check                 test your API token and data access
   python run.py paper                 run today's live paper trading (start before 09:15)
+  python run.py a2                    Plan A2: copies the A2 sim in your INDstocks tab ([a2] mode paper/live)
+  python run.py a2-ordertest          sends 2 orders that can't fill (then cancels them) to check order calls
+  python run.py watch                 alerts + paper trades from the REAL TrendIkaterr on your chart
+                                      (needs the Chrome extension in chart_watcher/, see README)
   python run.py live                  REAL MONEY: same rules, places real orders (needs [live] enabled = true)
   python run.py live-check            read-only: your public IP, funds and open positions, before going live
   python run.py replay 2026-11-19     replay a past day with the same rules
@@ -516,6 +520,70 @@ def cmd_live_check(cfg: dict) -> None:
     print("Live trading is", "ON" if cfg.get("live", {}).get("enabled") else "OFF", "in config.toml.")
 
 
+def cmd_a2(cfg: dict) -> None:
+    from datetime import datetime
+    from bot.a2_exec import run_a2
+    from bot.strategy import IST, hhmm
+    now = datetime.now(IST)
+    if now.weekday() >= 5 or now.time() >= hhmm(cfg["timing"]["square_off"]):
+        print("Market is closed now (weekend or after the square-off time). A2 bot not started.")
+        return
+    a2_live = cfg["a2"].get("mode", "paper") == "live"
+    live = a2_live and cfg["live"].get("enabled", False)
+    if a2_live and not live:
+        print("[a2] mode is live but [live] enabled is false, so this runs as PAPER.")
+    if live:
+        print("#" * 70 + "\n##  A2 LIVE: REAL ORDERS, REAL MONEY. Create a file named STOP here to stop it.\n" + "#" * 70)
+    run_a2(cfg, live)
+
+
+def cmd_a2_ordertest(cfg: dict) -> None:
+    """Checks the two order calls A2 needs, without buying anything:
+    1. a normal LIMIT buy far below the price (can't fill), then cancel it;
+    2. an INDstocks stop (GTT trigger) buy far above the price (can't trigger), then cancel it."""
+    from bot.broker import TAG, security_id, tick
+    from bot.indstocks import ApiError, IndstocksClient
+    from bot.instruments import nearest_expiry, pick, pick_strike
+    from bot.market import load_contracts
+    from bot.strategy import IST
+    from datetime import datetime
+    print("This sends 2 REAL orders that can't fill (and cancels them) to check the order calls work.")
+    if input(f"Type {LIVE_PHRASE} to go ahead: ").strip() != LIVE_PHRASE:
+        print("Stopped. Nothing sent.")
+        return
+    client = IndstocksClient.from_env(cfg["api"]["base_url"])
+    contracts = load_contracts(client, cfg)
+    spot = client.ltp([cfg["api"]["index_scrip"]]).get(cfg["api"]["index_scrip"])
+    exp = nearest_expiry(contracts, datetime.now(IST).date())
+    c = pick(contracts, exp, pick_strike(spot, "CE", cfg["trade"]["strike_step"], "itm"), "CE")
+    ltp = client.ltp([c.scrip]).get(c.scrip)
+    print(f"Using {c.symbol} (last ₹{ltp}), 1 lot = {c.lot_size}.")
+    ok = True
+    for name, send, cancel in (
+        ("normal LIMIT buy at half the price", lambda: client.place_order("BUY", security_id(c.scrip), c.lot_size,
+                                                                          tick(ltp * 0.5), f"{TAG} ordertest"),
+         client.cancel_order),
+        ("INDstocks stop (GTT trigger) buy at 3x the price",
+         lambda: client.place_trigger_order("BUY", security_id(c.scrip), c.lot_size, tick(ltp * 3), tick(ltp * 3.05),
+                                            f"{TAG} ordertest", str(cfg["live"].get("algo_id", "") or "")),
+         client.cancel_smart_order)):
+        try:
+            d = send()
+            print(f"  {name}: reply {d}")
+            od = d.get("order_data") if isinstance(d, dict) else None
+            oid = ((od[0] if isinstance(od, list) and od else d) or {}).get("order_id")
+            if not oid:
+                ok = False
+                print("  -> no order id in the reply. Send this to Claude.")
+                continue
+            print(f"  cancel {oid}: {cancel(oid)}")
+        except ApiError as e:
+            ok = False
+            print(f"  {name}: FAILED: {e}")
+    print("\nBoth order calls work." if ok else "\nSomething failed. Open INDstocks > Orders, cancel anything left "
+          "open by hand, and send this output to Claude.")
+
+
 def cmd_test_alert(cfg: dict) -> None:
     from bot.alerts import Alerter
     a = Alerter(cfg)
@@ -562,6 +630,13 @@ def main(argv: list[str]) -> None:
         cmd_debug_expired(cfg, date.fromisoformat(argv[2]))
     elif cmd == "export" and len(argv) > 2:
         cmd_export(cfg, date.fromisoformat(argv[2]), argv[3:5] if len(argv) > 4 else None)
+    elif cmd == "watch":
+        from bot.chart_watch import run_watch
+        run_watch(cfg)
+    elif cmd == "a2":
+        cmd_a2(cfg)
+    elif cmd == "a2-ordertest":
+        cmd_a2_ordertest(cfg)
     elif cmd == "live":
         cmd_live(cfg)
     elif cmd == "live-check":
