@@ -75,7 +75,7 @@
     let S = null; try { S = JSON.parse(localStorage.getItem(key()) || "null"); } catch (e) {}
     if (!S || !S.A2) return null;
     const a = S.A2;
-    return {key: S.key || key(), ts: S.ts || null, capHit: !!a.capHit,
+    return {key: S.key || key(), ts: S.ts || null, capHit: !!a.capHit, watch: !!a.re, nre: a.nre || 0,
       a2: {open: Object.entries(a.pos || {}).map(([pane, p]) => ({pane, t: p.t, ms: p.ms, entry: p.entry, qty: p.qty})),
            closed: (a.closed || []).map((c) => ({pane: c.pane, inT: c.inT, outT: c.outT, entry: c.entry, exit: c.exit, qty: c.qty, net: c.net, why: c.why}))}};
   }

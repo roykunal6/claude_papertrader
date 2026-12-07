@@ -133,6 +133,7 @@ class A2Executor:
         self.today = today or datetime.now(IST).date()
         self.state_path = state_path
         self.s = DayState(day=self.today.isoformat())
+        self.trades: list[Trade] = []   # this run's closed trades, for the day summary
         self._load()
 
     # ---- state on disk, so a restart can't buy twice
@@ -328,6 +329,7 @@ class A2Executor:
                   exit_time=f"{now:%H:%M:%S}", exit_price=price, exit_reason=reason, gross_pnl=gross,
                   charges=charges, net_pnl=round(gross - charges, 2), entry_reason="A2 (copied from the chart sim)")
         self.s.closed_net += t.net_pnl
+        self.trades.append(t)
         self.save()
         self.record(t)
         self.alert.send(f"🔴 {self.mode} SELL (A2)", f"{contract_label(h.contract)} qty {qty} at ₹{price} ({reason}). "
@@ -340,6 +342,37 @@ class A2Executor:
     def sell_all(self, now: datetime, reason: str) -> None:
         for k in list(self.s.held):
             self.sell(k, now, reason)
+
+    # ---- is A2 finished for today?
+    def day_done(self, sim: dict | None, now: datetime) -> str:
+        """'' while A2 may still trade today, else why it's finished. Only when the bot holds nothing."""
+        if self.s.held:
+            return ""
+        if self.s.halted:
+            return self.s.halted
+        if self.s.buys >= self.a.get("max_buys_per_day", 3):
+            return f"{self.s.buys} buys done (the most A2 takes)"
+        last = (datetime.combine(now.date(), hhmm(self.a.get("last_entry", "13:30"))) + timedelta(minutes=2)).time()
+        if now.time() > last:
+            return f"past {self.a.get('last_entry', '13:30')}, no new buys allowed"
+        if not sim or sim.get("key") != f"ikSim-{self.today:%Y-%m-%d}":
+            return ""
+        a2 = sim.get("a2") or {}
+        if a2.get("open"):
+            return ""
+        if sim.get("capHit"):
+            return "A2's daily loss cap was hit"
+        # A2 takes one trade a day; after it, only a re-entry after a profit lock (the sim says when it's watching)
+        if a2.get("closed") and "watch" in sim and not sim["watch"]:
+            return "A2's trade for today is done (no re-entry pending)"
+        return ""
+
+    def summary(self) -> str:
+        if not self.trades:
+            return f"{self.mode}: no A2 trades today."
+        lines = [f"{t.entry_time[:5]}→{t.exit_time[:5]} {t.symbol} x{t.qty}: {t.entry_price}→{t.exit_price}, "
+                 f"₹{t.net_pnl:,.0f} ({t.exit_reason})" for t in self.trades]
+        return f"{self.mode}: {len(self.trades)} trade(s), day ₹{self.s.closed_net:,.0f} after charges.\n" + "\n".join(lines)
 
     # ---- checks that don't need the chart (called about once a second)
     def guard(self, now: datetime, chart_age_s: float | None, sim_age_s: float | None) -> str | None:
@@ -451,6 +484,10 @@ def run_a2(cfg: dict, live: bool) -> None:
         try:
             if ex.guard(now, chart_age, sim_age) == "stop":
                 break
+            why_done = ex.day_done(msg.get("sim") if msg else None, now)
+            if why_done:
+                log(f"A2 is done for today: {why_done}. Stopping the bot.")
+                break
         except Exception as e:  # noqa: BLE001  (a network hiccup must not stop the safety checks)
             log(f"Safety check problem: {e.__class__.__name__}: {e}")
         if msg and msg.get("sim") and msg["sim"].get("ts") != last_snap_ts:
@@ -475,4 +512,5 @@ def run_a2(cfg: dict, live: bool) -> None:
                              + (f" · {ex.s.halted}" if ex.s.halted else ""))
         _time.sleep(1)
     inbox.status_text = f"A2 bot finished for today ({ex.mode}) · day ₹{ex.s.closed_net:,.0f}"
-    alert.send("🏁 A2 day over", f"{ex.mode}: day P&L ₹{ex.s.closed_net:,.0f} after charges.")
+    alert.send("🏁 A2 day over", ex.summary())
+    log("Bot stopped for today. It starts again tomorrow at 09:00 (if auto-start is installed).")
