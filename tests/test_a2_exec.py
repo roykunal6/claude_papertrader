@@ -190,3 +190,27 @@ def test_paper_safety_stop_at_sim_cap_level():
     prices["NFO_222"] = 158.0
     ex.guard(at(10, 1), 1, 1)
     assert not ex.s.held and "safety stop" in trades[-1].exit_reason
+
+
+def test_day_done_after_trade_without_reentry_and_summary():
+    ex, _, trades, prices = make()
+    s = snap([o()]); s["watch"] = False
+    ex.on_snapshot(s, at(9, 48, 3))
+    assert ex.day_done(s, at(9, 50)) == ""          # holding
+    prices["NFO_222"] = 210.0
+    s = snap([], [{"pane": PANE_PE, "inT": "09:48", "why": "x", "net": 1}]); s["watch"] = True
+    ex.on_snapshot(s, at(10, 30))
+    assert ex.day_done(s, at(10, 30)) == ""          # profit lock: sim watching for re-entry
+    s["watch"] = False
+    assert "done" in ex.day_done(s, at(10, 40))
+    assert "1 trade(s)" in ex.summary() and "650" in ex.summary()
+
+
+def test_day_done_cutoffs():
+    ex, _, _, _ = make()
+    assert ex.day_done(snap([]), at(10, 0)) == ""      # nothing yet, still in hours
+    assert "past 13:30" in ex.day_done(None, at(13, 33))
+    s = snap([]); s["capHit"] = True
+    assert "cap" in ex.day_done(s, at(10, 0))
+    old = snap([], [{"pane": PANE_PE, "inT": "09:48"}])   # old extension: no 'watch' field -> wait for 13:30
+    assert ex.day_done(old, at(11, 0)) == ""
