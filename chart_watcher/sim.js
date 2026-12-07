@@ -200,29 +200,9 @@ if (window.__ikSim) clearInterval(window.__ikSim);
   } catch (e) { S.err = (S.err || []).slice(-9).concat(['open915: ' + e]); } })();
   window.__ikSim = setInterval(tick, 2000); tick();
 })();
-// Live P&L badge (bottom-left of the INDstocks page): closed + open (marked to the latest price) per version.
+// (The old bottom-left P&L badge is gone: the extension's box, bottom right, shows A2.)
 if (window.__ikBadgeT) clearInterval(window.__ikBadgeT);
-(() => {
-  let badge = document.getElementById('__ikBadge');
-  if (!badge) { badge = document.createElement('div'); badge.id = '__ikBadge'; document.documentElement.appendChild(badge); }
-  badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483647;padding:8px 12px;border-radius:10px;font:13px/1.45 -apple-system,sans-serif;color:#fff;background:#263238;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.3)';
-  const fmt = v => (v >= 0 ? '+₹' : '−₹') + Math.abs(Math.round(v)).toLocaleString('en-IN');
-  const col = v => v >= 0 ? '#69f0ae' : '#ff8a80';
-  function upd() {
-    const S = window.__ikSimState; if (!S) return;
-    const books = {A: S, A2: S.A2 || {pos: {}, closed: []}, B: S.B || {pos: {}, closed: []}, C: S.C || {pos: {}, closed: []}};
-    let html = '<b>TrendIkaterr PAPER</b> · live P&amp;L · max ₹50,000 per version<br>';
-    for (const [n, bk] of Object.entries(books)) {
-      const closed = bk.closed.reduce((a, t) => a + t.net, 0);
-      let open = 0; const held = [];
-      for (const [pn, p] of Object.entries(bk.pos)) { const px = (S.trk[pn] || {}).lastPx || p.entry; open += (px - p.entry) * p.qty; held.push(`${p.qty / 65} lot${p.qty > 65 ? 's' : ''} ${pn.replace(/^NIFTY \d+ \w+ ₹/, '')} @ ₹${p.entry} = ₹${Math.round(p.entry * p.qty).toLocaleString('en-IN')} used`); }
-      html += `<b>${n}</b> closed <span style="color:${col(closed)}">${fmt(closed)}</span> · open <span style="color:${col(open)}">${fmt(open)}</span> · <b style="color:${col(closed + open)}">${fmt(closed + open)}</b>${held.length ? ' <span style="opacity:.7">(' + held.join(', ') + ')</span>' : ''}<br>`;
-    }
-    html += `<span style="opacity:.7">updated ${new Date().toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'})} · ${window.__ikSim ? 'running' : 'STOPPED'}</span>`;
-    badge.innerHTML = html;
-  }
-  window.__ikBadgeT = setInterval(upd, 2000); upd();
-})();
+{ const b = document.getElementById('__ikBadge'); if (b) b.remove(); }
 
 };
 (() => {
