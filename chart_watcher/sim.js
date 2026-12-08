@@ -18,20 +18,24 @@ window.__ikStartSim = function () {
 //   entries only 9:45-13:30, book at +Rs 5,000 or stop at -Rs 2,500 (incl. charges, live price), else exit on opposite signal / 3:15.
 // A2 (from 30 Nov, 29 Nov real-data test): A's signals and A's Rs 8k cap + 30-min hold, but ONE trade a day,
 //   entries only 9:45-13:30, no profit target (exit on opposite signal or 3:15).
+// G (PAPER TRACK ONLY, from 9 Dec, Kunal chose 8 Dec): "10:30 gap-trend entry". At 10:30, if A2 has no trade yet,
+//   buy the Call if the last closed Nifty candle's line is blue AND today opened above yesterday's close AND Nifty is above
+//   its 9:15 open (Put: red, gap down, below the open). Exit when the closed Nifty line turns against it; Rs 8k cap,
+//   profit lock at Rs 10k (exit at half the peak), 3:15. One trade a day. Never sent to the bot.
 // Both (27 Nov 16:05, Kunal): Call only if Nifty is above its 9:15 open, Put only if below; no new trades after 2 losing trades in a day.
 if (window.__ikSim) clearInterval(window.__ikSim);
 (() => {
   const LOT = 65, CAP = 50000, SLIP = 0.003, STOP = 0.20, HOLD_MS = 5000, B_TRAIL_ON = 0.10, B_TRAIL = 0.10;
   // 28 Nov (Kunal): daily loss cap incl. open trade (A Rs 8k, B Rs 5k); A holds each trade at least 30 min.
-  const DAY_CAP = {A: 8000, A2: 8000, B: 5000, C: 2500}, C_TARGET = 5000, A_MIN_HOLD_MS = 30 * 60 * 1000;
+  const DAY_CAP = {A: 8000, A2: 8000, B: 5000, C: 2500, G: 8000}, C_TARGET = 5000, A_MIN_HOLD_MS = 30 * 60 * 1000;
   const ist = () => new Date(new Date().toLocaleString('en-US', {timeZone: 'Asia/Kolkata'}));
   const d0 = ist(); const KEY = 'ikSim-' + d0.getFullYear() + '-' + String(d0.getMonth() + 1).padStart(2, '0') + '-' + String(d0.getDate()).padStart(2, '0');
   let S = window.__ikSimState && window.__ikSimState.key === KEY ? window.__ikSimState : null;
   if (!S) { try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {} }
   S = S || {trk: {}, pos: {}, closed: [], log: []};
-  S.key = KEY; S.B = S.B || {pos: {}, closed: []}; S.C = S.C || {pos: {}, closed: []}; S.A2 = S.A2 || {pos: {}, closed: []}; S.nifty = S.nifty || {};
+  S.key = KEY; S.B = S.B || {pos: {}, closed: []}; S.C = S.C || {pos: {}, closed: []}; S.A2 = S.A2 || {pos: {}, closed: []}; S.G = S.G || {pos: {}, closed: []}; S.nifty = S.nifty || {};
   window.__ikSimState = S; if (window.__ikRep == null || window.__ikRep >= S.log.length) window.__ikRep = S.log.length - 1;
-  const books = {A: S, A2: S.A2, B: S.B, C: S.C};
+  const books = {A: S, A2: S.A2, B: S.B, C: S.C, G: S.G};
   const save = () => { S.ts = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
   const r2 = x => Math.round(x * 20) / 20;
   const chg = (v, side) => { const b = 10, ex = v * 0.0003503, sebi = v * 0.000001; return b + ex + sebi + (side === 'S' ? v * 0.001 : v * 0.00003) + (b + ex + sebi) * 0.18; };
@@ -75,7 +79,7 @@ if (window.__ikSim) clearInterval(window.__ikSim);
     const bk = books[name]; if (bk.pos[pane]) return;
     if (bk.capHit) { L(`[${name}] Skip ${pane}: done for today (cap/target hit)`); return; }
     const reent = extra && extra.reentry;
-    if ((name === 'C' || name === 'A2') && !reent && (bk.closed.length || Object.keys(bk.pos).length)) { L(`[${name}] Skip ${pane}: already traded today (1 trade a day)`); return; }
+    if ((name === 'C' || name === 'A2' || name === 'G') && !reent && (bk.closed.length || Object.keys(bk.pos).length)) { L(`[${name}] Skip ${pane}: already traded today (1 trade a day)`); return; }
     // Rule 1 (27 Nov): stop new trades after 2 losing trades in the day.
     if (bk.closed.filter(t => t.net < 0).length >= 2) { L(`[${name}] Skip ${pane}: already 2 losing trades today`); return; }
     // Rule 2 (27 Nov): trade with the day's direction - Call only if Nifty is above its 9:15 open, Put only if below.
@@ -96,9 +100,9 @@ if (window.__ikSim) clearInterval(window.__ikSim);
     if (nf && S.open915 == null && !S.openWarn) { S.openWarn = 1; L('Warning: real 9:15 open not known yet; Call/Put direction rule paused until it is'); }
     NX = nf ? {px: nf.price, open: S.open915 != null ? S.open915 : null} : {px: null, open: null};
     for (const r of opt) (S.trk[r.pane] || (S.trk[r.pane] = {})).lastPx = r.price;
-    if (mnow >= 15 * 60 + 15) { for (const n of ['A','A2','B','C']) for (const pn of Object.keys(books[n].pos)) { const r = rd.find(x => x.pane === pn); exit(n, pn, r ? r.price : books[n].pos[pn].entry, '3:15 square-off'); } save(); return; }
+    if (mnow >= 15 * 60 + 15) { for (const n of ['A','A2','B','C','G']) for (const pn of Object.keys(books[n].pos)) { const r = rd.find(x => x.pane === pn); exit(n, pn, r ? r.price : books[n].pos[pn].entry, '3:15 square-off'); } save(); return; }
     // ---- Daily loss cap (closed trades + open trade marked at live price, after charges) ----
-    for (const n of ['A', 'A2', 'B', 'C']) { const bk = books[n]; if (bk.capHit) continue;
+    for (const n of ['A', 'A2', 'B', 'C', 'G']) { const bk = books[n]; if (bk.capHit) continue;
       let day = bk.closed.reduce((a, t) => a + t.net, 0);
       for (const [pn, p] of Object.entries(bk.pos)) { const r = rd.find(x => x.pane === pn); if (!r) continue; const sell = r.price * (1 - SLIP);
         day += (sell - p.entry) * p.qty - chg(p.entry * p.qty, 'B') - chg(sell * p.qty, 'S'); }
@@ -127,6 +131,24 @@ if (window.__ikSim) clearInterval(window.__ikSim);
         if (A2b.capHit || mnow > 13 * 60 + 30 || (lcol && (call ? lcol !== 'B' : lcol !== 'R'))) { A2b.re = null; L(`[A2] Re-entry watch cancelled (${A2b.capHit ? 'cap hit' : mnow > 13 * 60 + 30 ? 'after 13:30' : 'Nifty line turned'})`); }
         else { const r = opt.find(x => x.pane === re.pane); if (r && r.price <= re.exit * 0.9) { A2b.re = null; A2b.nre = (A2b.nre || 0) + 1;
           enter('A2', re.pane, r.price, `re-entry: 10% below lock exit ₹${re.exit}, Nifty line still agrees`, {reentry: true}); } } } }
+    // ---- G: 10:30 gap-trend entry (paper track only; never touches A2 or the bot) ----
+    try { const G = S.G, lcG = nf && nf.bars.length ? nf.bars[nf.bars.length - 1].st : null;
+      for (const [pn, p] of Object.entries(G.pos)) { const r = opt.find(x => x.pane === pn); if (!r) continue;
+        const call = /Call$/.test(pn), sell = r.price * (1 - SLIP);
+        const op = (sell - p.entry) * p.qty - chg(p.entry * p.qty, 'B') - chg(sell * p.qty, 'S'); p.pkp = Math.max(p.pkp == null ? -1e9 : p.pkp, op);
+        if (p.pkp >= 10000 && op <= p.pkp * 0.5) exit('G', pn, r.price, `profit lock: peak +₹${Math.round(p.pkp)}, kept half`);
+        else if (lcG && (call ? lcG === 'R' : lcG === 'B')) exit('G', pn, r.price, 'Nifty line turned against it'); }
+      if (!G.checked && mnow >= 10 * 60 + 30 && mnow <= 10 * 60 + 35 && nf && ce && pe) { G.checked = true;
+        const a2busy = S.A2.closed.length || Object.keys(S.A2.pos).length || S.A2.re;
+        if (a2busy) L('[G] 10:30 check: A2 already traded today, no G trade');
+        else if (S.prevClose == null || S.open915 == null) L('[G] 10:30 check: yesterday close or 9:15 open not known, no G trade');
+        else { const gap = S.open915 - S.prevClose, up = lcG === 'B' && gap > 0, dn = lcG === 'R' && gap < 0;
+          L(`[G] 10:30 check: line ${lcG === 'B' ? 'blue' : lcG === 'R' ? 'red' : 'grey'}, gap ${Math.round(gap)} (open ${S.open915} vs yesterday ${S.prevClose})`);
+          if (up) enter('G', ce.pane, ce.price, 'gap-trend: blue line + gap up at 10:30, A2 no trade');
+          else if (dn) enter('G', pe.pane, pe.price, 'gap-trend: red line + gap down at 10:30, A2 no trade');
+          else L('[G] Line does not agree with the gap: no G trade'); } }
+      if (!G.checked && mnow > 10 * 60 + 35) G.checked = true;
+    } catch (e) { S.err = (S.err || []).slice(-9).concat([ist().toTimeString().slice(0,8) + ' G: ' + e.message]); }
     // ---- A: Nifty signal, held 5 s ----
     try { if (nf && ce && pe) {
       const k = S.nifty, lc = nf.bars[nf.bars.length - 1], nowMs = Date.now();
@@ -198,6 +220,16 @@ if (window.__ikSim) clearInterval(window.__ikSim);
     const b = bars.find(x => new Date(x.time + 19800000).toISOString().slice(0, 16) === day + 'T09:15');
     if (b) { S.open915 = b.open; L(`Nifty 9:15 open today = ${b.open} (from chart data)`); save(); }
   } catch (e) { S.err = (S.err || []).slice(-9).concat(['open915: ' + e]); } })();
+  // Fetch yesterday's Nifty close (last 1-min bar before today) for plan G's gap check, once per day.
+  (async () => { try { if (S.prevClose != null) return;
+    const host = Object.keys(window).map(k => { try { return window[k]; } catch (e) { return null; } }).find(v => v && v.datafeed && typeof v.datafeed.getBars === 'function');
+    if (!host) return; const df = host.datafeed;
+    const si = await new Promise((res, rej) => { df.resolveSymbol('INDI00012', res, rej); setTimeout(() => rej('timeout'), 8000); });
+    const day = KEY.slice(6), t1 = Math.floor(Date.parse(day + 'T03:40:00Z') / 1000), t0 = t1 - 6 * 86400;
+    const bars = await new Promise((res, rej) => { df.getBars(si, '1', {from: t0, to: t1, countBack: 3000, firstDataRequest: false}, b => res(b), rej); setTimeout(() => rej('timeout'), 10000); });
+    const prev = bars.filter(x => new Date(x.time + 19800000).toISOString().slice(0, 10) < day && new Date(x.time + 19800000).toISOString().slice(11, 16) <= '15:29');
+    if (prev.length) { const b = prev[prev.length - 1]; S.prevClose = b.close; L(`Nifty yesterday close = ${b.close} (${new Date(b.time + 19800000).toISOString().slice(0, 16).replace('T', ' ')}, for plan G)`); save(); }
+  } catch (e) { S.err = (S.err || []).slice(-9).concat(['prevClose: ' + e]); } })();
   window.__ikSim = setInterval(tick, 2000); tick();
 })();
 // (The old bottom-left P&L badge is gone: the extension's box, bottom right, shows A2.)
