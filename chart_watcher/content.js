@@ -46,7 +46,7 @@
   function simHtml() {
     let S = null; try { S = JSON.parse(localStorage.getItem(key()) || "null"); } catch (e) {}
     if (!S) return '<span style="color:#ffd54f">Paper sim: not started yet today</span>';
-    const books = [["A2", S.A2]];   // only A2 is traded; the sim still keeps A/B/C in its data for comparison
+    const books = [["A2", S.A2], ["G", S.G]];   // A2 is traded by the bot; G is a paper-only track
     let h = "";
     for (const [n, bk] of books) {
       if (!bk) continue;
@@ -55,13 +55,13 @@
         const px = ((S.trk || {})[pn] || {}).lastPx || p.entry; open += (px - p.entry) * p.qty;
         held.push(`HOLD ${p.qty / 65} lot ${esc(short(pn))} @₹${p.entry} since ${p.t}`);
       }
-      const main = n === "A2" || n === "B";
+      const main = n === "A2";
       h += `<div${main ? "" : ' style="opacity:.75"'}><b>${n}${main ? " ★" : ""}</b> ` +
         `<b style="color:${col(closed + open)}">${fmt(closed + open)}</b> ` +
         `<span style="opacity:.8">(${(bk.closed || []).length} done${bk.capHit ? ", stopped for today" : ""})</span>` +
         (held.length ? ` · <span style="color:#81d4fa">${held.join(", ")}</span>` : " · flat") + "</div>";
     }
-    const trades = (S.log || []).filter((l) => /\[A2\] (BUY|SELL) /.test(l)).slice(-5);
+    const trades = (S.log || []).filter((l) => /\[(A2|G)\] (BUY|SELL) /.test(l)).slice(-5);
     h += '<div style="margin-top:4px;border-top:1px solid #455a64;padding-top:4px">' +
       (trades.length ? trades.map((l) => `<div style="color:${/\] BUY /.test(l) ? "#81d4fa" : "#ffcc80"}">${esc(l)}</div>`).join("")
         : '<span style="opacity:.7">No paper trades yet today</span>') + "</div>";
