@@ -113,6 +113,7 @@ class DayState:
     held: dict = field(default_factory=dict)          # sim_id -> Held as dict
     closed_net: float = 0.0
     halted: str = ""
+    tt_vars: dict = field(default_factory=dict)       # sim_id -> Tradetron variable sent BUY (see bot/tradetron.py)
 
 
 def sim_id(pane: str, t: str) -> str:
@@ -123,7 +124,7 @@ class A2Executor:
     """Turns snapshots of the sim's A2 book into buys and sells. Paper or live."""
 
     def __init__(self, cfg: dict, contracts: list[Contract], quote, alert: Alerter, log=print,
-                 broker=None, record=None, state_path: Path | None = None, today: date | None = None):
+                 broker=None, record=None, state_path: Path | None = None, today: date | None = None, mirror=None):
         self.cfg, self.a = cfg, cfg["a2"]
         self.live = broker is not None
         self.mode = "LIVE" if self.live else "PAPER"
@@ -134,6 +135,7 @@ class A2Executor:
         self.state_path = state_path
         self.s = DayState(day=self.today.isoformat())
         self.trades: list[Trade] = []   # this run's closed trades, for the day summary
+        self.mirror = mirror            # optional TradetronMirror: copies each buy/sell to Tradetron by webhook
         self._load()
 
     # ---- state on disk, so a restart can't buy twice
@@ -146,7 +148,7 @@ class A2Executor:
             return
         if d.get("day") != self.s.day:
             return
-        self.s = DayState(**{k: d[k] for k in ("day", "seen", "buys", "closed_net", "halted") if k in d})
+        self.s = DayState(**{k: d[k] for k in ("day", "seen", "buys", "closed_net", "halted", "tt_vars") if k in d})
         for k, h in (d.get("held") or {}).items():
             c = h.pop("contract")
             c["expiry"] = date.fromisoformat(c["expiry"])
@@ -276,6 +278,10 @@ class A2Executor:
             else:
                 self.alert.send("⚠️ Stop order not placed", f"INDstocks didn't accept the stop at ₹{h.stop_price}: {err}. "
                                 "The bot still watches the trade.", speak="Stop order failed.")
+        if self.mirror:
+            var = self.mirror.on_buy(c, qty // c.lot_size, self.today)
+            if var:
+                self.s.tt_vars[k] = var
         self.save()
         self.alert.send(f"🟢 {self.mode} BUY (A2)",
                         f"{contract_label(c)}: {qty // c.lot_size} lot (qty {qty}) at ₹{price} (₹{price * qty:,.0f})."
@@ -322,6 +328,8 @@ class A2Executor:
             h.qty = h_left
         else:
             self.s.held.pop(k, None)
+            if self.mirror and k in self.s.tt_vars:
+                self.mirror.on_sell(self.s.tt_vars.pop(k))
         charges = round(h.entry_charges * qty / (qty + max(h_left, 0)) + order_charges(price * qty, "SELL", self.cfg["charges"]), 2)
         gross = round((price - h.entry_price) * qty, 2)
         t = Trade(date=self.today.isoformat(), symbol=h.contract.symbol, opt_type=h.contract.opt_type,
@@ -463,9 +471,16 @@ def run_a2(cfg: dict, live: bool) -> None:
         broker = LiveBroker(client, cfg, log)
         funds = broker.option_buy_funds()
         log(f"Funds for option buying: ₹{funds:,.0f}" if funds is not None else "Couldn't read funds.")
+    from .tradetron import TradetronMirror
+    mirror = TradetronMirror(cfg, contracts, lambda: quote(cfg["api"]["index_scrip"]), alert, log)
+    if (cfg.get("tradetron") or {}).get("enabled") and not mirror.token:
+        log("Tradetron is enabled in config.toml but TT_SIGNAL_TOKEN is missing from .env: not sending to Tradetron.")
+    elif mirror.on:
+        log("Tradetron: every A2 buy/sell is also sent to the Tradetron strategy by webhook.")
     ex = A2Executor(cfg, contracts, quote, alert, log, broker=broker,
                     record=lambda t: append_trade(t, "a2-live" if live else "a2-paper"),
-                    state_path=ROOT / f"logs/a2-state-{today:%Y-%m-%d}{'-live' if live else ''}.json", today=today)
+                    state_path=ROOT / f"logs/a2-state-{today:%Y-%m-%d}{'-live' if live else ''}.json", today=today,
+                    mirror=mirror if mirror.on else None)
     alert.send(f"✅ A2 bot running ({ex.mode})",
                f"Copies the A2 sim from your INDstocks Chrome tab, {a.get('lots', 1)} lot. Keep Chrome open on the "
                "INDstocks flash page with the Nifty, Call and Put charts.")

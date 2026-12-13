@@ -217,3 +217,17 @@ What it does in live mode:
 Buys are assumed 0.3% above the last price and sells 0.3% below (slippage), rounded to ₹0.05.
 Charges per order: ₹10 brokerage, exchange fees, SEBI fee, STT on sells, stamp duty on buys, and GST.
 Real fills on fast-moving options can be worse, so treat paper profits as a best case.
+
+## Tradetron copy of A2 (webhook, optional)
+
+The A2 bot can also send each buy/sell to a Tradetron strategy, so Tradetron places the order through
+your broker. A2's rules still run on the real TrendIkaterr lines in Chrome; Tradetron only executes.
+
+1. In `.env` add `TT_SIGNAL_TOKEN=<token>` (the strategy's API token from Tradetron). Never commit it.
+2. In `config.toml` set `[tradetron] enabled = true`.
+3. On Tradetron, deploy "A2 Exec Bridge (real lines)" (id 999707746). **Live Offline** = no orders (paper);
+   Live Auto with a broker = real orders.
+4. Run `python run.py a2` as usual. The log shows `Tradetron: sent BUY ...` / `BUY EXIT ...`.
+
+Notes: Tradetron picks the strike from Nifty spot (ATM-2..ATM+2 rules, current week). On expiry day the
+charts are on next week's expiry, so nothing is sent to Tradetron that day.
