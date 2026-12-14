@@ -130,6 +130,7 @@ class A2Executor:
         self.mode = "LIVE" if self.live else "PAPER"
         self.contracts, self.quote, self.alert, self.log = contracts, quote, alert, log
         self.broker = broker
+        self._bought_at: dict[str, datetime] = {}
         self.record = record or (lambda t: None)
         self.today = today or datetime.now(IST).date()
         self.state_path = state_path
@@ -272,6 +273,7 @@ class A2Executor:
         else:
             price = tick(ltp * (1 + self.cfg["paper"]["slippage_pct"] / 100))
         self.s.buys += 1
+        self._bought_at[k] = now
         h = Held(k, pane, c, qty, price, f"{now:%H:%M:%S}", order_charges(price * qty, "BUY", self.cfg["charges"]))
         self.s.held[k] = h
         self.save()
@@ -407,6 +409,8 @@ class A2Executor:
             self._last_check = _time.monotonic()
             if self.live:
                 for k, h in list(self.s.held.items()):
+                    if k in self._bought_at and (now - self._bought_at[k]).total_seconds() < self.a.get("position_grace_s", 30):
+                        continue   # INDstocks' positions can lag a fresh buy: don't read a 0 as "stop filled"
                     left = self.broker.held_qty(h.contract)
                     if left == 0:
                         self.sell(k, now, "INDstocks stop order filled (or sold by hand)")
