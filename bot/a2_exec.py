@@ -252,6 +252,16 @@ class A2Executor:
             return
         qty = int(self.a.get("lots", 1)) * c.lot_size
         if self.live:
+            try:
+                funds = self.broker.option_buy_funds()
+            except Exception:  # noqa: BLE001  (can't read funds: let INDstocks decide)
+                funds = None
+            need = ltp * qty * 1.03  # price + the 1% limit buffer + charges
+            if funds is not None and funds < need:
+                self.alert.send("❌ LIVE BUY SKIPPED: not enough funds",
+                                f"{contract_label(c)} needs about ₹{need:,.0f}; INDstocks shows ₹{funds:,.0f} for option buying. "
+                                "Add funds to trade.", speak="Not enough funds.")
+                return
             f = self.broker.buy(c, qty, ltp)
             if f.qty <= 0:
                 self.alert.send("❌ LIVE BUY FAILED", f"{contract_label(c)}: {f.note}", speak="Live buy failed.")
