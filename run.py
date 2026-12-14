@@ -539,7 +539,7 @@ def cmd_a2(cfg: dict) -> None:
 
 def cmd_a2_ordertest(cfg: dict) -> None:
     """Checks the two order calls A2 needs, without buying anything:
-    1. a normal LIMIT buy far below the price (can't fill), then cancel it;
+    1. a normal LIMIT buy 20% below the price (inside the exchange's price band, won't fill), then cancel it;
     2. an INDstocks stop (GTT trigger) buy far above the price (can't trigger), then cancel it."""
     from bot.broker import TAG, security_id, tick
     from bot.indstocks import ApiError, IndstocksClient
@@ -560,8 +560,8 @@ def cmd_a2_ordertest(cfg: dict) -> None:
     print(f"Using {c.symbol} (last ₹{ltp}), 1 lot = {c.lot_size}.")
     ok = True
     for name, send, cancel in (
-        ("normal LIMIT buy at half the price", lambda: client.place_order("BUY", security_id(c.scrip), c.lot_size,
-                                                                          tick(ltp * 0.5), f"{TAG} ordertest"),
+        ("normal LIMIT buy 20% below the price", lambda: client.place_order("BUY", security_id(c.scrip), c.lot_size,
+                                                                            tick(ltp * 0.8), f"{TAG} ordertest"),
          client.cancel_order),
         ("INDstocks stop (GTT trigger) buy at 3x the price",
          lambda: client.place_trigger_order("BUY", security_id(c.scrip), c.lot_size, tick(ltp * 3), tick(ltp * 3.05),
@@ -575,6 +575,14 @@ def cmd_a2_ordertest(cfg: dict) -> None:
             if not oid:
                 ok = False
                 print("  -> no order id in the reply. Send this to Claude.")
+                continue
+            status = str(((od[0] if isinstance(od, list) and od else d) or {}).get("order_status", "")).upper()
+            if status in ("FAILED", "REJECTED"):
+                ok = False
+                try:
+                    print(f"  -> {status}. INDstocks' order details: {client.order(oid)}")
+                except ApiError as e:
+                    print(f"  -> {status}. Couldn't read the order details: {e}")
                 continue
             print(f"  cancel {oid}: {cancel(oid)}")
         except ApiError as e:
