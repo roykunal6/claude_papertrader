@@ -428,6 +428,25 @@ class A2Executor:
         return None
 
 
+CHROME_URL = "https://www.indstocks.com/app/flash/nifty-50"
+
+
+def open_chrome(url: str, log) -> bool:
+    """Mac only: open the INDstocks flash page in Chrome when no tab is talking to the bot yet.
+    The page restores your last chart layout (Nifty + Call + Put); the extension then starts the sim."""
+    import platform
+    import subprocess
+    if platform.system() != "Darwin":
+        return False
+    try:
+        subprocess.run(["open", "-a", "Google Chrome", url], check=True, timeout=20)
+        log(f"No INDstocks tab was talking to the bot, so I opened {url} in Chrome.")
+        return True
+    except Exception as e:  # noqa: BLE001
+        log(f"Couldn't open Chrome: {e}")
+        return False
+
+
 # ---------------------------------------------------------------- the day's loop
 def run_a2(cfg: dict, live: bool) -> None:
     from .broker import LiveBroker
@@ -501,12 +520,16 @@ def run_a2(cfg: dict, live: bool) -> None:
     open_t, warn_t = hhmm("09:05"), hhmm("09:17")
     square = hhmm(cfg["timing"]["square_off"])
     last_warn, last_snap_ts, connected = 0.0, None, False
+    started, chrome_opened = _time.time(), False
     while True:
         now = datetime.now(IST)
         msg, at, sim_at = inbox.get()
         t = _time.time()
         chart_age = None if at is None else t - at
         sim_age = None if sim_at is None else t - sim_at
+        if not connected and not chrome_opened and _time.time() - started > a.get("open_chrome_after_s", 45):
+            chrome_opened = True
+            open_chrome(a.get("chrome_url", CHROME_URL), log)
         if msg and not connected:
             connected = True
             alert.send("👀 Chrome connected", f"Charts seen: {', '.join(p.get('pane', '?') for p in msg.get('panes') or []) or 'none yet'}.")
