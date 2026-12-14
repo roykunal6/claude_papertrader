@@ -37,8 +37,11 @@ class Alerts:
 
 
 class FakeBroker:
-    def __init__(self, cancel_ok=True):
-        self.calls, self.held, self.cancel_ok = [], {}, cancel_ok
+    def __init__(self, cancel_ok=True, funds=None):
+        self.calls, self.held, self.cancel_ok, self.funds = [], {}, cancel_ok, funds
+
+    def option_buy_funds(self):
+        return self.funds
 
     def buy(self, c, qty, ltp):
         self.calls.append(("buy", c.symbol, qty))
@@ -214,3 +217,15 @@ def test_day_done_cutoffs():
     assert "cap" in ex.day_done(s, at(10, 0))
     old = snap([], [{"pane": PANE_PE, "inT": "09:48"}])   # old extension: no 'watch' field -> wait for 13:30
     assert ex.day_done(old, at(11, 0)) == ""
+
+
+def test_live_skips_buy_when_funds_short():
+    b = FakeBroker(funds=5000.0)
+    ex, al, _, _ = make(broker=b, mode="live")
+    ex.on_snapshot(snap([o()]), at(9, 48, 3))
+    assert not ex.s.held and not b.calls
+    assert any("not enough funds" in a for a in al.sent)
+    b2 = FakeBroker(funds=50000.0)
+    ex2, _, _, _ = make(broker=b2, mode="live")
+    ex2.on_snapshot(snap([o()]), at(9, 48, 3))
+    assert ex2.s.held and b2.calls[0][0] == "buy"
