@@ -122,6 +122,14 @@ max_entry_age_s = 120       # never copy a buy the sim made longer ago than this
 check_every_s = 5           # how often to check positions/prices while holding
 port = 8765                 # the Chrome extension talks to http://127.0.0.1:8765 on this Mac only
 
+[tradetron]
+# Copy every A2 bot buy/sell to the Tradetron strategy "A2 Exec Bridge (real lines)" (id 999707746) by webhook.
+# Needs TT_SIGNAL_TOKEN in .env. Tradetron places orders only if YOU deploy it there in Live Auto;
+# deployed Live Offline it places none. A2 rules still come from the chart sim; Tradetron just executes.
+enabled = false
+max_offset = 2              # the Tradetron strategy holds ATM-2 .. ATM+2 strikes for Call and Put
+strike_step = 50
+
 [live]
 # REAL MONEY. Leave this false until you've watched paper trading for a while.
 # Even when true, the bot only trades live if you run `python run.py live`
