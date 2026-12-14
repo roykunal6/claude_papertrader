@@ -261,3 +261,16 @@ def test_no_stop_filled_reading_right_after_buy():
     ex.on_snapshot(snap([o()]), at(9, 48, 3))
     ex.guard(at(9, 48, 5), 1, 1)
     assert ex.s.held and not trades and ("cancel", "GTT-1") not in b.calls
+
+
+def test_open_chrome_only_on_mac(monkeypatch):
+    import platform
+    import subprocess
+    from bot.a2_exec import open_chrome
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a[0]))
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    assert open_chrome("https://x", lambda m: None) is False and not calls
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    assert open_chrome("https://x", lambda m: None) is True
+    assert calls == [["open", "-a", "Google Chrome", "https://x"]]
