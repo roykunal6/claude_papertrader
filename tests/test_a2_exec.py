@@ -229,3 +229,35 @@ def test_live_skips_buy_when_funds_short():
     ex2, _, _, _ = make(broker=b2, mode="live")
     ex2.on_snapshot(snap([o()]), at(9, 48, 3))
     assert ex2.s.held and b2.calls[0][0] == "buy"
+
+
+def test_held_qty_ignores_users_own_margin_row():
+    from bot.broker import LiveBroker, security_id
+
+    class C:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def positions(self):
+            return self.rows
+    sid = security_id(PE.scrip)
+    b = LiveBroker.__new__(LiveBroker)
+    b.log = lambda m: None
+    b.c = C([{"security_id": sid, "product": "MARGIN", "net_qty": 0},
+             {"security_id": sid, "product": "INTRADAY", "net_qty": 65}])
+    assert b.held_qty(PE) == 65
+    b.c = C([{"security_id": sid, "product": "MARGIN", "net_qty": 0}])
+    assert b.held_qty(PE) is None          # only the user's own row: unknown, never "sold"
+    b.c = C([{"security_id": sid, "product": "INTRADAY", "net_qty": 0}])
+    assert b.held_qty(PE) == 0
+
+
+def test_no_stop_filled_reading_right_after_buy():
+    class B(FakeBroker):
+        def held_qty(self, c):
+            return 0                         # positions not updated yet
+    b = B()
+    ex, al, trades, _ = make(broker=b)
+    ex.on_snapshot(snap([o()]), at(9, 48, 3))
+    ex.guard(at(9, 48, 5), 1, 1)
+    assert ex.s.held and not trades and ("cancel", "GTT-1") not in b.calls

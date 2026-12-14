@@ -185,11 +185,16 @@ class LiveBroker:
             self.log(f"Couldn't read positions: {e}")
             return None
         sid = security_id(contract.scrip)
-        for p in rows:
-            ids = {str(p.get(k) or "") for k in ("security_id", "securityId", "scrip_code", "token")}
-            if sid in ids or str(p.get("symbol") or p.get("trading_symbol") or "") == contract.symbol:
-                try:
-                    return int(float(p.get("net_qty") or 0))
-                except (TypeError, ValueError):
-                    return None
+        mine = [p for p in rows
+                if sid in {str(p.get(k) or "") for k in ("security_id", "securityId", "scrip_code", "token")}
+                or str(p.get("symbol") or p.get("trading_symbol") or "") == contract.symbol]
+        # the bot trades INTRADAY only: a MARGIN row for the same option is the user's own (hand) trade
+        intraday = [p for p in mine if str(p.get("product") or "").upper() == "INTRADAY"]
+        if intraday or any(p.get("product") for p in mine):
+            mine = intraday
+        if mine:
+            try:
+                return int(sum(float(p.get("net_qty") or 0) for p in mine))
+            except (TypeError, ValueError):
+                return None
         return None   # no row for it: unknown, so callers never treat it as sold
