@@ -41,6 +41,11 @@ def security_id(scrip: str) -> str:
     return scrip.split("_", 1)[1] if "_" in scrip else scrip
 
 
+def _oid(o: dict) -> str:
+    """INDstocks' order-book rows call the order id "id" (e.g. DRV-125276933, GTT-24925554)."""
+    return str(o.get("id") or o.get("order_id") or "")
+
+
 class LiveBroker:
     def __init__(self, client, cfg: dict, log=print, sleep=_time.sleep):
         self.c = client
@@ -192,7 +197,7 @@ class LiveBroker:
     def sell_order_ids(self, contract) -> list[str] | None:
         """Ids of every SELL order on this option so far today (None if INDstocks didn't answer)."""
         try:
-            return [str(o.get("order_id") or "") for o in self._sell_rows(contract)]
+            return [_oid(o) for o in self._sell_rows(contract)]
         except ApiError as e:
             self.log(f"Couldn't read the order book: {e}")
             return None
@@ -209,7 +214,10 @@ class LiveBroker:
             return 0.0, 0
         got, value = 0, 0.0
         for o in rows:
-            if str(o.get("order_id") or "") in set(known_ids):
+            if _oid(o) in set(known_ids):
+                continue
+            status = str(o.get("status") or o.get("order_status") or "").upper()
+            if status and status not in FILLED:
                 continue
             try:
                 q = int(float(o.get("traded_qty") or 0))
