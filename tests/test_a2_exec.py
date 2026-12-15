@@ -274,3 +274,25 @@ def test_open_chrome_only_on_mac(monkeypatch):
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     assert open_chrome("https://x", lambda m: None) is True
     assert calls == [["open", "-a", "Google Chrome", "https://x"]]
+
+
+def test_max_lots_from_funds():
+    b = FakeBroker(funds=33000.0)
+    ex, al, _, _ = make(broker=b, lots="max")     # PE at ₹200, 65/lot -> 13,390 per lot with buffer
+    ex.on_snapshot(snap([o()]), at(9, 48, 3))
+    h = next(iter(ex.s.held.values()))
+    assert h.qty == 130 and ex.s.max_lots == 2    # (33,000 - 5,000) // 13,390 = 2
+    b2 = FakeBroker(funds=15000.0)
+    ex2, al2, _, _ = make(broker=b2, lots="max")
+    ex2.on_snapshot(snap([o()]), at(9, 48, 3))
+    assert not ex2.s.held and any("not enough funds" in a for a in al2.sent)
+    b3 = FakeBroker(funds=10_000_000.0)
+    ex3, _, _, _ = make(broker=b3, lots="max")
+    ex3.on_snapshot(snap([o()]), at(9, 48, 3))
+    assert next(iter(ex3.s.held.values())).qty == 5 * 65   # max_lots cap
+
+
+def test_paper_max_is_one_lot():
+    ex, _, _, _ = make(lots="max")
+    ex.on_snapshot(snap([o()]), at(9, 48, 3))
+    assert next(iter(ex.s.held.values())).qty == 65

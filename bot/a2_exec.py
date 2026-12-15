@@ -114,6 +114,7 @@ class DayState:
     closed_net: float = 0.0
     halted: str = ""
     tt_vars: dict = field(default_factory=dict)       # sim_id -> Tradetron variable sent BUY (see bot/tradetron.py)
+    max_lots: int = 1                                 # most lots bought in one trade today (scales the hard day-loss)
 
 
 def sim_id(pane: str, t: str) -> str:
@@ -149,7 +150,7 @@ class A2Executor:
             return
         if d.get("day") != self.s.day:
             return
-        self.s = DayState(**{k: d[k] for k in ("day", "seen", "buys", "closed_net", "halted", "tt_vars") if k in d})
+        self.s = DayState(**{k: d[k] for k in ("day", "seen", "buys", "closed_net", "halted", "tt_vars", "max_lots") if k in d})
         for k, h in (d.get("held") or {}).items():
             c = h.pop("contract")
             c["expiry"] = date.fromisoformat(c["expiry"])
@@ -233,9 +234,27 @@ class A2Executor:
             return f"outside buying hours ({a.get('first_entry', '09:45')}-{a.get('last_entry', '13:30')})"
         if self.s.buys >= a.get("max_buys_per_day", 3):
             return f"already {self.s.buys} buys today"
-        if self.s.closed_net <= -a.get("hard_day_loss", 4000):
+        if self.s.closed_net <= -a.get("hard_day_loss", 4000) * max(1, self.s.max_lots):
             return f"day loss ₹{-self.s.closed_net:,.0f} hit the hard limit"
         return ""
+
+    def lots_for(self, c, ltp: float) -> int:
+        """[a2] lots = a number, or "max": as many lots as option-buy funds allow (live), keeping
+        [a2] funds_reserve (₹5k) aside for charges, never more than [a2] max_lots (5). Paper "max" = 1 lot."""
+        want = self.a.get("lots", 1)
+        if str(want).lower() != "max":
+            return int(want)
+        if not self.live:
+            return 1
+        try:
+            funds = self.broker.option_buy_funds()
+        except Exception:  # noqa: BLE001
+            funds = None
+        if funds is None:
+            return 1
+        per_lot = ltp * c.lot_size * 1.03   # price + the 1% limit buffer + charges
+        n = int((funds - self.a.get("funds_reserve", 5000)) // per_lot)
+        return max(0, min(n, int(self.a.get("max_lots", 5))))
 
     def buy(self, k: str, o: dict, sim_closed_net: float, now: datetime) -> None:
         pane = o["pane"]
@@ -251,7 +270,14 @@ class A2Executor:
         if not ltp:
             self.alert.send("⚠️ A2 buy skipped", f"No price for {contract_label(c)} from INDstocks.")
             return
-        qty = int(self.a.get("lots", 1)) * c.lot_size
+        lots = self.lots_for(c, ltp)
+        if lots < 1:
+            self.alert.send("❌ A2 buy skipped: not enough funds", f"{contract_label(c)}: funds don't cover 1 lot "
+                            f"(₹{ltp * c.lot_size:,.0f}) after keeping ₹{self.a.get('funds_reserve', 5000):,.0f} aside.",
+                            speak="Not enough funds.")
+            return
+        qty = lots * c.lot_size
+        self.s.max_lots = max(self.s.max_lots, lots)
         if self.live:
             try:
                 funds = self.broker.option_buy_funds()
@@ -355,7 +381,7 @@ class A2Executor:
         self.alert.send(f"🔴 {self.mode} SELL (A2)", f"{contract_label(h.contract)} qty {qty} at ₹{price} ({reason}). "
                         f"P&L ₹{t.net_pnl:,.0f} after charges. Day so far ₹{self.s.closed_net:,.0f}.",
                         speak=f"{self.mode.lower()} sell.")
-        if self.s.closed_net <= -self.a.get("hard_day_loss", 4000):
+        if self.s.closed_net <= -self.a.get("hard_day_loss", 4000) * max(1, self.s.max_lots):
             self.halt(f"day loss ₹{-self.s.closed_net:,.0f} hit the hard limit")
         return t
 
@@ -419,7 +445,7 @@ class A2Executor:
                     ltp = self.quote(h.contract.scrip)
                     if ltp and ltp <= h.stop_price:
                         self.sell(k, now, f"safety stop ₹{h.stop_price} (A2's ₹8k cap level)")
-            if self.s.held and self.s.closed_net + self.open_pnl() <= -a.get("hard_day_loss", 4000):
+            if self.s.held and self.s.closed_net + self.open_pnl() <= -a.get("hard_day_loss", 4000) * max(1, self.s.max_lots):
                 self.sell_all(now, "hard day-loss limit")
                 self.halt("hard day-loss limit")
             quiet = sim_age_s if sim_age_s is not None else chart_age_s
