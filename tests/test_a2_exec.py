@@ -152,7 +152,7 @@ def test_live_stop_already_filled_means_no_second_sell():
     b.held[PE.symbol] = 0          # INDstocks stop filled
     ex.guard(at(10, 0), chart_age_s=1, sim_age_s=1)
     assert "sell" not in [c[0] for c in b.calls]
-    assert len(trades) == 1 and "stop order filled" in trades[0].exit_reason
+    assert len(trades) == 1 and "closed outside the bot" in trades[0].exit_reason
 
 
 def test_live_unknown_position_after_failed_cancel_does_not_sell():
@@ -296,3 +296,37 @@ def test_paper_max_is_one_lot():
     ex, _, _, _ = make(lots="max")
     ex.on_snapshot(snap([o()]), at(9, 48, 3))
     assert next(iter(ex.s.held.values())).qty == 65
+
+
+def test_live_closed_outside_bot_uses_real_fill_price_not_stop():
+    # 15 Dec: the bot's lot was sold by hand at ~₹204; the bot booked the stop trigger ₹162 instead
+    b = FakeBroker(cancel_ok=False)
+    b.sell_order_ids = lambda c: ["OLD1"]
+    seen = {}
+    def exit_fill(c, known, qty):
+        seen["known"], seen["qty"] = known, qty
+        return 204.12, qty
+    b.exit_fill = exit_fill
+    ex, al, trades, _ = make(broker=b)
+    ex.on_snapshot(snap([o()]), at(9, 48, 3))
+    b.held[PE.symbol] = 0
+    ex.guard(at(10, 0), chart_age_s=1, sim_age_s=1)
+    assert "sell" not in [c[0] for c in b.calls]
+    assert seen == {"known": ["OLD1"], "qty": 65}
+    assert trades[0].exit_price == 204.12 and "₹204.12" in trades[0].exit_reason
+
+
+def test_broker_exit_fill_counts_only_new_sell_fills():
+    from bot.broker import LiveBroker
+    class C:
+        def order_book(self):
+            return [{"order_id": "OLD1", "security_id": "222", "txn_type": "SELL", "traded_qty": 65, "traded_price": 226.35},
+                    {"order_id": "B2", "security_id": "222", "txn_type": "BUY", "traded_qty": 195, "traded_price": 203.93},
+                    {"order_id": "H1", "security_id": "222", "txn_type": "SELL", "traded_qty": 130, "traded_price": 204.0},
+                    {"order_id": "H2", "security_id": "222", "txn_type": "SELL", "traded_qty": 65, "traded_price": 204.5},
+                    {"order_id": "X", "security_id": "999", "txn_type": "SELL", "traded_qty": 65, "traded_price": 1.0}]
+    b = LiveBroker(C(), {"live": {}}, log=lambda m: None, sleep=lambda s: None)
+    assert b.sell_order_ids(PE) == ["OLD1", "H1", "H2"]
+    px, q = b.exit_fill(PE, ["OLD1"], 195)
+    assert q == 195 and px == pytest.approx((130 * 204.0 + 65 * 204.5) / 195, abs=0.01)
+    assert b.exit_fill(PE, None, 195) == (0.0, 0)

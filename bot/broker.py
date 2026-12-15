@@ -177,6 +177,54 @@ class LiveBroker:
             self.log(f"Couldn't cancel stop order {order_id} (it may have filled already): {e}")
             return False
 
+    # ---------- what really closed a position the bot didn't sell itself ----------
+    def _sell_rows(self, contract) -> list[dict]:
+        sid = security_id(contract.scrip)
+        out = []
+        for o in self.c.order_book():
+            ids = {str(o.get(k) or "") for k in ("security_id", "securityId", "scrip_code", "token")}
+            same = sid in ids or str(o.get("symbol") or o.get("trading_symbol") or "") == contract.symbol
+            side = str(o.get("txn_type") or o.get("transaction_type") or o.get("side") or "").upper()
+            if same and side in ("SELL", "S"):
+                out.append(o)
+        return out
+
+    def sell_order_ids(self, contract) -> list[str] | None:
+        """Ids of every SELL order on this option so far today (None if INDstocks didn't answer)."""
+        try:
+            return [str(o.get("order_id") or "") for o in self._sell_rows(contract)]
+        except ApiError as e:
+            self.log(f"Couldn't read the order book: {e}")
+            return None
+
+    def exit_fill(self, contract, known_ids, qty: int) -> tuple[float, int]:
+        """Average price and qty of SELL fills on this option that are new since the bot's buy
+        (a stop that fired or a hand sell). (0.0, 0) if none found or the order book can't be read."""
+        if known_ids is None:
+            return 0.0, 0
+        try:
+            rows = self._sell_rows(contract)
+        except ApiError as e:
+            self.log(f"Couldn't read the order book: {e}")
+            return 0.0, 0
+        got, value = 0, 0.0
+        for o in rows:
+            if str(o.get("order_id") or "") in set(known_ids):
+                continue
+            try:
+                q = int(float(o.get("traded_qty") or 0))
+                px = float(o.get("traded_price") or o.get("average_price") or o.get("avg_price") or 0)
+            except (TypeError, ValueError):
+                continue
+            if q <= 0 or px <= 0:
+                continue
+            q = min(q, qty - got)
+            got += q
+            value += q * px
+            if got >= qty:
+                break
+        return (round(value / got, 2), got) if got else (0.0, 0)
+
     def held_qty(self, contract) -> int | None:
         """How many of this option the account holds now (None if INDstocks didn't answer)."""
         try:
