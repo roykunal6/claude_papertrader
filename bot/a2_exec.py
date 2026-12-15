@@ -103,6 +103,7 @@ class Held:
     entry_charges: float
     stop_order_id: str = ""
     stop_price: float = 0.0
+    known_sells: list | None = None   # live: SELL order ids on this option before our buy (to find what closed it)
 
 
 @dataclass
@@ -278,7 +279,12 @@ class A2Executor:
             return
         qty = lots * c.lot_size
         self.s.max_lots = max(self.s.max_lots, lots)
+        known = None
         if self.live:
+            try:
+                known = self.broker.sell_order_ids(c)
+            except Exception:  # noqa: BLE001
+                known = None
             try:
                 funds = self.broker.option_buy_funds()
             except Exception:  # noqa: BLE001  (can't read funds: let INDstocks decide)
@@ -300,7 +306,8 @@ class A2Executor:
             price = tick(ltp * (1 + self.cfg["paper"]["slippage_pct"] / 100))
         self.s.buys += 1
         self._bought_at[k] = now
-        h = Held(k, pane, c, qty, price, f"{now:%H:%M:%S}", order_charges(price * qty, "BUY", self.cfg["charges"]))
+        h = Held(k, pane, c, qty, price, f"{now:%H:%M:%S}", order_charges(price * qty, "BUY", self.cfg["charges"]),
+                 known_sells=known)
         self.s.held[k] = h
         self.save()
         # broker-side stop at the price where the sim's ₹8k day cap would hit (a bit lower, so the sim acts first)
@@ -347,7 +354,20 @@ class A2Executor:
                                     "or read positions. Not selling, so it can't sell twice. Check the position by hand.",
                                     speak="Check your position by hand.")
                     self.halt("couldn't confirm a position")
-                price = h.stop_price or ltp
+                    price = h.stop_price or ltp
+                else:
+                    # the real price it went at (a stop that fired or a hand sell), not the stop's trigger
+                    try:
+                        fp, fq = self.broker.exit_fill(h.contract, h.known_sells, qty)
+                    except Exception:  # noqa: BLE001
+                        fp, fq = 0.0, 0
+                    if fp:
+                        price = fp
+                        reason = f"closed outside the bot at ₹{fp} (INDstocks stop or a hand sell)"
+                    else:
+                        price = h.stop_price or ltp
+                        reason = ("closed outside the bot (INDstocks stop or a hand sell); real price not found, "
+                                  f"P&L uses ₹{price}: check INDstocks")
             else:
                 qty = min(qty, left) if left and left > 0 else qty
                 f = self.broker.sell(h.contract, qty, ltp, get_ltp=lambda: self.quote(h.contract.scrip))
