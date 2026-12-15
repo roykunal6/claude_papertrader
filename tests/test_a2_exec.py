@@ -147,6 +147,7 @@ def test_live_places_stop_at_sim_cap_and_cancels_it_on_sell():
 
 def test_live_stop_already_filled_means_no_second_sell():
     b = FakeBroker(cancel_ok=False)
+    b.exit_fill = lambda c, known, qty: (158.0, qty)
     ex, al, trades, _ = make(broker=b)
     ex.on_snapshot(snap([o()]), at(9, 48, 3))
     b.held[PE.symbol] = 0          # INDstocks stop filled
@@ -320,13 +321,29 @@ def test_broker_exit_fill_counts_only_new_sell_fills():
     from bot.broker import LiveBroker
     class C:
         def order_book(self):
-            return [{"order_id": "OLD1", "security_id": "222", "txn_type": "SELL", "traded_qty": 65, "traded_price": 226.35},
-                    {"order_id": "B2", "security_id": "222", "txn_type": "BUY", "traded_qty": 195, "traded_price": 203.93},
-                    {"order_id": "H1", "security_id": "222", "txn_type": "SELL", "traded_qty": 130, "traded_price": 204.0},
-                    {"order_id": "H2", "security_id": "222", "txn_type": "SELL", "traded_qty": 65, "traded_price": 204.5},
-                    {"order_id": "X", "security_id": "999", "txn_type": "SELL", "traded_qty": 65, "traded_price": 1.0}]
+            # real INDstocks shape (15 Dec): id, txn_type, status SUCCESS, traded_price as a string
+            return [{"id": "OLD1", "security_id": "222", "txn_type": "SELL", "status": "SUCCESS", "traded_qty": 65, "traded_price": "226.35"},
+                    {"id": "B2", "security_id": "222", "txn_type": "BUY", "status": "SUCCESS", "traded_qty": 195, "traded_price": "203.93"},
+                    {"id": "GTT-1", "security_id": "222", "txn_type": "SELL", "status": "PENDING", "traded_qty": 0, "traded_price": ""},
+                    {"id": "H1", "security_id": "222", "txn_type": "SELL", "status": "SUCCESS", "traded_qty": 130, "traded_price": "204.0"},
+                    {"id": "H2", "security_id": "222", "txn_type": "SELL", "status": "SUCCESS", "traded_qty": 65, "traded_price": "204.5"},
+                    {"id": "X", "security_id": "999", "txn_type": "SELL", "status": "SUCCESS", "traded_qty": 65, "traded_price": "1.0"}]
     b = LiveBroker(C(), {"live": {}}, log=lambda m: None, sleep=lambda s: None)
-    assert b.sell_order_ids(PE) == ["OLD1", "H1", "H2"]
+    assert b.sell_order_ids(PE) == ["OLD1", "GTT-1", "H1", "H2"]
     px, q = b.exit_fill(PE, ["OLD1"], 195)
     assert q == 195 and px == pytest.approx((130 * 204.0 + 65 * 204.5) / 195, abs=0.01)
     assert b.exit_fill(PE, None, 195) == (0.0, 0)
+
+
+def test_live_zero_position_without_sell_fill_keeps_watching():
+    # positions say 0 but the order book shows no new SELL: don't drop the lot, warn once
+    b = FakeBroker(cancel_ok=False)
+    b.exit_fill = lambda c, known, qty: (0.0, 0)
+    ex, al, trades, _ = make(broker=b)
+    ex.on_snapshot(snap([o()]), at(9, 48, 3))
+    b.held[PE.symbol] = 0
+    ex.guard(at(10, 0), chart_age_s=1, sim_age_s=1)
+    ex._last_check = -99
+    ex.guard(at(10, 1), chart_age_s=1, sim_age_s=1)
+    assert not trades and ex.s.held
+    assert sum("no sell" in a for a in al.sent) == 1

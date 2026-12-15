@@ -139,6 +139,7 @@ class A2Executor:
         self.s = DayState(day=self.today.isoformat())
         self.trades: list[Trade] = []   # this run's closed trades, for the day summary
         self.mirror = mirror            # optional TradetronMirror: copies each buy/sell to Tradetron by webhook
+        self._zero_warned: set = set()   # held lots already flagged "positions 0, no sell found"
         self._load()
 
     # ---- state on disk, so a restart can't buy twice
@@ -459,7 +460,19 @@ class A2Executor:
                         continue   # INDstocks' positions can lag a fresh buy: don't read a 0 as "stop filled"
                     left = self.broker.held_qty(h.contract)
                     if left == 0:
-                        self.sell(k, now, "INDstocks stop order filled (or sold by hand)")
+                        # only believe "gone" when the order book shows a new SELL fill on this option
+                        # (positions can lag or label the bot's lot oddly; never drop a lot we may still hold)
+                        try:
+                            _, fq = self.broker.exit_fill(h.contract, h.known_sells, h.qty)
+                        except Exception:  # noqa: BLE001
+                            fq = 0
+                        if fq > 0:
+                            self.sell(k, now, "INDstocks stop order filled (or sold by hand)")
+                        elif k not in self._zero_warned:
+                            self._zero_warned.add(k)
+                            self.alert.send("⚠️ Check INDstocks", f"{contract_label(h.contract)}: positions show 0 but the "
+                                            "order book shows no sell. The bot keeps watching it as held.",
+                                            speak="Check your position.")
             for k, h in list(self.s.held.items()):   # paper, or live without an INDstocks stop: the bot is the stop
                 if not h.stop_order_id and h.stop_price:
                     ltp = self.quote(h.contract.scrip)
