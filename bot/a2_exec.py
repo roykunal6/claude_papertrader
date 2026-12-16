@@ -46,6 +46,7 @@ class Inbox:
         self.at: float | None = None
         self.sim_at: float | None = None   # when the sim last saved (its own clock, ms -> s)
         self.status_text = "A2 bot starting"
+        self.status: dict = {}   # structured status for the chart panel (see A2Executor.panel_status)
 
     def put(self, msg: dict) -> None:
         with self._lock:
@@ -77,10 +78,10 @@ def start_server(inbox: Inbox, port: int, log=print) -> ThreadingHTTPServer:
                 inbox.put(json.loads(self.rfile.read(min(n, 500_000)) or b"{}"))
             except (ValueError, json.JSONDecodeError):
                 return self._reply(400, {"ok": False})
-            self._reply(200, {"ok": True, "text": inbox.status_text})
+            self._reply(200, {"ok": True, "text": inbox.status_text, "bot": inbox.status})
 
         def do_GET(self):  # noqa: N802
-            self._reply(200, {"ok": True, "text": inbox.status_text})
+            self._reply(200, {"ok": True, "text": inbox.status_text, "bot": inbox.status})
 
         def log_message(self, *args):
             pass
@@ -410,6 +411,26 @@ class A2Executor:
         for k in list(self.s.held):
             self.sell(k, now, reason)
 
+    # ---- what the chart panel shows (the bot's real numbers: fills, qty, stop with INDstocks)
+    def panel_status(self, running: bool = True) -> dict:
+        held = []
+        for h in self.s.held.values():
+            c = h.contract
+            held.append({"pane": h.pane, "label": contract_label(c), "strike": c.strike, "type": c.opt_type,
+                         "expiry": c.expiry.isoformat(), "qty": h.qty, "lots": h.qty // max(c.lot_size, 1),
+                         "entry": h.entry_price, "time": h.entry_time, "entry_charges": h.entry_charges,
+                         "stop": h.stop_price, "stop_at_broker": bool(h.stop_order_id)})
+        last = None
+        if self.trades:
+            t = self.trades[-1]
+            last = {"label": f"NIFTY {t.strike:.0f} {t.opt_type}", "qty": t.qty, "entry": t.entry_price,
+                    "exit": t.exit_price, "in": t.entry_time[:5], "out": t.exit_time[:5], "why": t.exit_reason,
+                    "net": t.net_pnl}
+        return {"mode": self.mode, "running": running, "held": held, "day_net": round(self.s.closed_net, 2),
+                "buys": self.s.buys, "max_buys": self.a.get("max_buys_per_day", 3), "halted": self.s.halted,
+                "first_entry": self.a.get("first_entry", "09:45"), "last_entry": self.a.get("last_entry", "13:30"),
+                "last": last}
+
     # ---- is A2 finished for today?
     def day_done(self, sim: dict | None, now: datetime) -> str:
         """'' while A2 may still trade today, else why it's finished. Only when the bot holds nothing."""
@@ -621,7 +642,9 @@ def run_a2(cfg: dict, live: bool) -> None:
         held = "; ".join(f"holding {contract_label(h.contract)} x{h.qty} @₹{h.entry_price}" for h in ex.s.held.values())
         inbox.status_text = (f"A2 bot {ex.mode} · " + (held or "flat") + f" · day ₹{ex.s.closed_net:,.0f}"
                              + (f" · {ex.s.halted}" if ex.s.halted else ""))
+        inbox.status = ex.panel_status()
         _time.sleep(1)
     inbox.status_text = f"A2 bot finished for today ({ex.mode}) · day ₹{ex.s.closed_net:,.0f}"
+    inbox.status = ex.panel_status(running=False)
     alert.send("🏁 A2 day over", ex.summary())
     log("Bot stopped for today. It starts again tomorrow at 09:00 (if auto-start is installed).")
